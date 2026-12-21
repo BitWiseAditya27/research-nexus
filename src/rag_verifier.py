@@ -8,9 +8,11 @@ supporting or refuting evidence.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
-from typing import List, Tuple
+from typing import List
 import numpy as np
+import pandas as pd
 
 
 @dataclass
@@ -50,11 +52,33 @@ TRUSTED_CORPUS: List[dict] = [
 ]
 
 
+def load_trusted_corpus(csv_path: str | None = None, max_docs: int = 1000) -> List[dict]:
+    """Load verified REAL news articles from the dataset as the RAG corpus."""
+    if csv_path is None:
+        root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        csv_path = os.path.join(root_dir, "data", "raw", "fake_or_real_news.csv")
+
+    if os.path.exists(csv_path):
+        df = pd.read_csv(csv_path)
+        real_df = df[df["label"].astype(str).str.upper() == "REAL"].dropna(subset=["title", "text"])
+        if max_docs:
+            real_df = real_df.head(max_docs)
+        return [
+            {
+                "source": "Verified Dataset (REAL)",
+                "title": str(row["title"]).strip(),
+                "snippet": str(row["text"]).strip()[:350] + "...",
+            }
+            for _, row in real_df.iterrows()
+        ]
+    return TRUSTED_CORPUS
+
+
 class RAGVerifier:
     """Embedding-based retrieval layer for claim verification."""
 
     def __init__(self, corpus: List[dict] | None = None, model_name: str = "all-MiniLM-L6-v2"):
-        self.corpus = corpus or TRUSTED_CORPUS
+        self.corpus = corpus or load_trusted_corpus()
         self.model_name = model_name
         self._embedder = None
         self._tfidf = None
