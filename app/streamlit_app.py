@@ -4,15 +4,19 @@ Research Nexus – Institutional Stock Market Research & Verification Terminal
 
 import os
 import sys
+import string
 import joblib
 import pandas as pd
 import streamlit as st
+from scipy.sparse import hstack
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from src.rag_verifier import FinancialRAG, analyze_sentiment
+from src.preprocessing import clean_text
+from src.train import LING_COLS
 
 MODELS_DIR = os.path.join(ROOT_DIR, "models")
 REPORTS_DIR = os.path.join(ROOT_DIR, "reports")
@@ -80,24 +84,44 @@ st.markdown(
 @st.cache_resource
 def load_artifacts():
     tfidf = joblib.load(os.path.join(MODELS_DIR, "tfidf.joblib"))
-    svd = joblib.load(os.path.join(MODELS_DIR, "svd.joblib"))
     scaler = joblib.load(os.path.join(MODELS_DIR, "scaler.joblib"))
     xgb = joblib.load(os.path.join(MODELS_DIR, "xgboost.joblib"))
     rag = FinancialRAG()
-    return tfidf, svd, scaler, xgb, rag
+    return tfidf, scaler, xgb, rag
 
 
-def predict_credibility(text: str, tfidf, svd, scaler, model):
-    vec = tfidf.transform([text])
-    reduced = svd.transform(vec)
-    scaled = scaler.transform(reduced)
-    pred = int(model.predict(scaled)[0])
-    proba = float(model.predict_proba(scaled)[0][pred])
+def _engineer_ling_features(raw_text: str) -> pd.DataFrame:
+    words = raw_text.split()
+    word_count = max(len(words), 1)
+    char_count = len(raw_text)
+    upper_words = sum(1 for w in words if w.isupper() and len(w) > 1)
+    row = {
+        "char_count": char_count,
+        "word_count": word_count,
+        "avg_word_len": char_count / word_count,
+        "exclaim_count": raw_text.count("!"),
+        "question_count": raw_text.count("?"),
+        "upper_word_count": upper_words,
+        "upper_ratio": upper_words / word_count,
+        "digit_count": sum(c.isdigit() for c in raw_text),
+        "punct_count": sum(1 for c in raw_text if c in string.punctuation),
+    }
+    return pd.DataFrame([row], columns=LING_COLS)
+
+
+def predict_credibility(text: str, tfidf, scaler, model):
+    cleaned = clean_text(text)
+    x_tfidf = tfidf.transform([cleaned])
+    x_ling = scaler.transform(_engineer_ling_features(text))
+    x_combined = hstack([x_tfidf, x_ling]).tocsr()
+    proba = model.predict_proba(x_combined)[0]
+    pred = int(proba[1] >= 0.5)
+    conf = float(max(proba))
     label = "VERIFIED" if pred == 1 else "SPECULATIVE"
-    return label, proba
+    return label, conf
 
 
-tfidf, svd, scaler, xgb_model, rag_engine = load_artifacts()
+tfidf, scaler, xgb_model, rag_engine = load_artifacts()
 
 PRESETS = {
     "Select a sample...": "",
@@ -172,17 +196,19 @@ with tab1:
         if not news_text.strip():
             st.warning("Please enter or select a market brief to analyze.")
         else:
-            cred_label, conf = predict_credibility(news_text, tfidf, svd, scaler, xgb_model)
+            cred_label, conf = predict_credibility(news_text, tfidf, scaler, xgb_model)
             sentiment, sent_score = analyze_sentiment(news_text)
+            evidence_items = rag_engine.retrieve(news_text, top_k=3)
+            top_match = int(max(0, min(100, evidence_items[0].similarity * 100))) if evidence_items else 0
 
             c1, c2, c3, c4 = st.columns(4)
             c1.metric("Credibility", cred_label, f"{conf:.1%} confidence")
             c2.metric("Market Sentiment", sentiment, f"{sent_score:+.2f} score")
-            c3.metric("Model F1-Score", "92.88%", "XGBoost")
-            c4.metric("ROC-AUC", "0.9769", "Validated")
+            c3.metric("Top Evidence Match", f"{top_match}%", "RAG Similarity")
+            c4.metric("Sources Indexed", f"{len(rag_engine.corpus)}", "Verified Corpus")
 
             st.markdown("#### 📑 RAG Supporting Evidence")
-            for item in rag_engine.retrieve(news_text, top_k=3):
+            for item in evidence_items:
                 sim_pct = max(0, min(100, int(item.similarity * 100)))
                 st.markdown(
                     f"""

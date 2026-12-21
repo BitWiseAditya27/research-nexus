@@ -9,9 +9,11 @@ Financial RAG & Sentiment Engine for Research Nexus.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import List, Tuple
 import numpy as np
+import pandas as pd
 
 
 @dataclass
@@ -76,11 +78,33 @@ def analyze_sentiment(text: str) -> Tuple[str, float]:
     return "Neutral", score
 
 
+def load_financial_corpus(max_dataset_docs: int = 220) -> List[dict]:
+    """Load curated financial filings + verified REAL market/news documents (200+ docs)."""
+    docs = list(FINANCIAL_CORPUS)
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    csv_path = os.path.join(root_dir, "data", "raw", "fake_or_real_news.csv")
+    if os.path.exists(csv_path):
+        df = pd.read_csv(csv_path)
+        real_df = df[df["label"].astype(str).str.upper() == "REAL"].dropna(subset=["title", "text"])
+        # Prioritize business, economy, market, bank, rate, trade, corporate articles
+        keywords = r"market|stock|economy|bank|rate|fed|inflation|trade|company|billion|million|tax|oil|energy"
+        fin_df = real_df[real_df["text"].str.contains(keywords, case=False, na=False)].head(max_dataset_docs)
+        if len(fin_df) < max_dataset_docs:
+            fin_df = real_df.head(max_dataset_docs)
+        for _, row in fin_df.iterrows():
+            docs.append({
+                "source": "Verified News Archive",
+                "title": str(row["title"]).strip(),
+                "snippet": str(row["text"]).strip()[:350] + "...",
+            })
+    return docs
+
+
 class FinancialRAG:
     """Embedding-based retrieval layer for stock research & rumor verification."""
 
     def __init__(self, corpus: List[dict] | None = None, model_name: str = "all-MiniLM-L6-v2"):
-        self.corpus = list(corpus) if corpus else list(FINANCIAL_CORPUS)
+        self.corpus = list(corpus) if corpus else load_financial_corpus()
         self.model_name = model_name
         self._embedder = None
         self._tfidf = None
