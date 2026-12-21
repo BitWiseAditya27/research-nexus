@@ -78,7 +78,7 @@ def analyze_sentiment(text: str) -> Tuple[str, float]:
     return "Neutral", score
 
 
-def load_financial_corpus(max_dataset_docs: int = 220) -> List[dict]:
+def load_financial_corpus(max_dataset_docs: int = 1500) -> List[dict]:
     """Load curated financial filings + verified REAL market/news documents (200+ docs)."""
     docs = list(FINANCIAL_CORPUS)
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
