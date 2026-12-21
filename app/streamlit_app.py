@@ -1,5 +1,5 @@
 """
-Research Nexus – RAG-Based Fake News Detection (Streamlit App)
+Research Nexus – AI Stock Market Research & Verification Platform (Streamlit App)
 """
 
 import os
@@ -11,13 +11,13 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from src.rag_verifier import RAGVerifier
+from src.rag_verifier import FinancialRAG, analyze_sentiment
 
 MODELS_DIR = os.path.join(ROOT_DIR, "models")
 
 st.set_page_config(
-    page_title="Research Nexus – Fake News Detection",
-    page_icon="🔍",
+    page_title="Research Nexus – Stock Market Research & RAG",
+    page_icon="📈",
     layout="wide",
 )
 
@@ -28,50 +28,76 @@ def load_artifacts():
     svd = joblib.load(os.path.join(MODELS_DIR, "svd.joblib"))
     scaler = joblib.load(os.path.join(MODELS_DIR, "scaler.joblib"))
     xgb = joblib.load(os.path.join(MODELS_DIR, "xgboost.joblib"))
-    verifier = RAGVerifier()
-    return tfidf, svd, scaler, xgb, verifier
+    rag = FinancialRAG()
+    return tfidf, svd, scaler, xgb, rag
 
 
-def predict_article(text: str, tfidf, svd, scaler, model):
+def predict_credibility(text: str, tfidf, svd, scaler, model):
     vec = tfidf.transform([text])
     reduced = svd.transform(vec)
     scaled = scaler.transform(reduced)
     pred = int(model.predict(scaled)[0])
     proba = float(model.predict_proba(scaled)[0][pred])
-    label = "REAL" if pred == 1 else "FAKE"
+    label = "VERIFIED / CREDIBLE" if pred == 1 else "UNVERIFIED / SPECULATIVE"
     return label, proba
 
 
-st.title("Research Nexus – RAG-Based Fake News Detection")
+st.title("📈 Research Nexus – Stock Market Research & Verification")
 st.markdown(
-    "End-to-end NLP classification (**XGBoost + TF-IDF**) paired with a "
-    "**Retrieval-Augmented Generation (RAG)** evidence verification layer."
+    "NLP Credibility Classifier (**XGBoost + TF-IDF**), **Financial Sentiment**, "
+    "and **RAG Evidence Retrieval** over market filings & reports."
 )
 
-tfidf, svd, scaler, xgb_model, rag_verifier = load_artifacts()
+tfidf, svd, scaler, xgb_model, rag_engine = load_artifacts()
 
-article_text = st.text_area(
-    "Paste a news article or claim to verify:",
-    height=180,
-    placeholder="Enter news headline or article body...",
-)
+with st.sidebar:
+    st.header("Upload Company Filing / Report")
+    uploaded = st.file_uploader("Upload `.txt` or `.md` report to index in RAG", type=["txt", "md"])
+    if uploaded is not None:
+        content = uploaded.read().decode("utf-8", errors="ignore")
+        chunks = [c.strip() for c in content.split("\n\n") if len(c.strip()) > 40]
+        if chunks:
+            rag_engine.add_documents([
+                {"source": uploaded.name, "title": f"Section {i+1}", "snippet": chunk[:400]}
+                for i, chunk in enumerate(chunks[:20])
+            ])
+            st.success(f"Indexed {min(len(chunks), 20)} sections from {uploaded.name}")
 
-if st.button("Analyze & Verify", type="primary"):
-    if not article_text.strip():
-        st.warning("Please enter some text to analyze.")
-    else:
-        label, confidence = predict_article(article_text, tfidf, svd, scaler, xgb_model)
-        col1, col2 = st.columns(2)
-        with col1:
-            if label == "REAL":
-                st.success(f"Prediction: **{label}** ({confidence:.2%} confidence)")
-            else:
-                st.error(f"Prediction: **{label}** ({confidence:.2%} confidence)")
-        with col2:
-            st.metric("Model", "XGBoost (93.07% Acc | 0.9769 ROC-AUC)")
+tab1, tab2 = st.tabs(["🔍 Market News & Sentiment", "📚 Stock Research Q&A (RAG)"])
 
-        st.subheader("RAG Evidence Retrieval")
-        evidence = rag_verifier.retrieve(article_text, top_k=3)
-        for item in evidence:
-            with st.expander(f"{item.source} — {item.title} (Similarity: {item.similarity:.3f})"):
-                st.write(item.snippet)
+with tab1:
+    news_text = st.text_area(
+        "Paste market news, earnings headline, or rumor:",
+        height=160,
+        placeholder="e.g., Company X reported 18% YoY revenue growth and announced a share buyback...",
+    )
+    if st.button("Analyze News & Sentiment", type="primary"):
+        if not news_text.strip():
+            st.warning("Please enter market text to analyze.")
+        else:
+            cred_label, conf = predict_credibility(news_text, tfidf, svd, scaler, xgb_model)
+            sentiment, sent_score = analyze_sentiment(news_text)
+
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Credibility (XGBoost)", cred_label, f"{conf:.1%} conf")
+            c2.metric("Market Sentiment", sentiment, f"{sent_score:+.2f}")
+            c3.metric("Model ROC-AUC", "0.9769", "93.07% Acc")
+
+            st.subheader("RAG Supporting Evidence")
+            for item in rag_engine.retrieve(news_text, top_k=3):
+                with st.expander(f"{item.source} — {item.title} (Similarity: {item.similarity:.3f})"):
+                    st.write(item.snippet)
+
+with tab2:
+    query = st.text_input(
+        "Ask a stock research question:",
+        placeholder="e.g., What is the outlook on interest rates and free cash flow?",
+    )
+    if st.button("Search Filings & Reports"):
+        if not query.strip():
+            st.warning("Please enter a research question.")
+        else:
+            results = rag_engine.retrieve(query, top_k=3)
+            for item in results:
+                with st.expander(f"{item.source} — {item.title} (Similarity: {item.similarity:.3f})", expanded=True):
+                    st.write(item.snippet)
