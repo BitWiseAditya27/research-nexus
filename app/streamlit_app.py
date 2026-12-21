@@ -1,10 +1,11 @@
 """
-Research Nexus – AI Stock Market Research & Verification Platform (Streamlit App)
+Research Nexus – Institutional Stock Market Research & Verification Terminal
 """
 
 import os
 import sys
 import joblib
+import pandas as pd
 import streamlit as st
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -14,11 +15,65 @@ if ROOT_DIR not in sys.path:
 from src.rag_verifier import FinancialRAG, analyze_sentiment
 
 MODELS_DIR = os.path.join(ROOT_DIR, "models")
+REPORTS_DIR = os.path.join(ROOT_DIR, "reports")
 
 st.set_page_config(
-    page_title="Research Nexus – Stock Market Research & RAG",
+    page_title="Research Nexus | Market Intelligence Terminal",
     page_icon="📈",
     layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# Custom CSS for a sleek, institutional-grade UI
+st.markdown(
+    """
+    <style>
+    .nexus-header {
+        background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+        padding: 1.5rem 2rem;
+        border-radius: 12px;
+        border: 1px solid #334155;
+        margin-bottom: 1.5rem;
+    }
+    .nexus-title {
+        color: #f8fafc;
+        font-size: 1.85rem;
+        font-weight: 700;
+        margin: 0;
+        letter-spacing: -0.02em;
+    }
+    .nexus-subtitle {
+        color: #94a3b8;
+        font-size: 0.95rem;
+        margin-top: 0.35rem;
+    }
+    .evidence-card {
+        background-color: #0f172a;
+        border: 1px solid #1e293b;
+        border-left: 4px solid #3b82f6;
+        border-radius: 8px;
+        padding: 1rem 1.25rem;
+        margin-bottom: 0.85rem;
+    }
+    .badge-verified {
+        background-color: #064e3b;
+        color: #34d399;
+        padding: 0.25rem 0.65rem;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 600;
+    }
+    .badge-unverified {
+        background-color: #7f1d1d;
+        color: #fca5a5;
+        padding: 0.25rem 0.65rem;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 600;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
 
@@ -38,66 +93,140 @@ def predict_credibility(text: str, tfidf, svd, scaler, model):
     scaled = scaler.transform(reduced)
     pred = int(model.predict(scaled)[0])
     proba = float(model.predict_proba(scaled)[0][pred])
-    label = "VERIFIED / CREDIBLE" if pred == 1 else "UNVERIFIED / SPECULATIVE"
+    label = "VERIFIED" if pred == 1 else "SPECULATIVE"
     return label, proba
 
 
-st.title("📈 Research Nexus – Stock Market Research & Verification")
-st.markdown(
-    "NLP Credibility Classifier (**XGBoost + TF-IDF**), **Financial Sentiment**, "
-    "and **RAG Evidence Retrieval** over market filings & reports."
-)
-
 tfidf, svd, scaler, xgb_model, rag_engine = load_artifacts()
 
+PRESETS = {
+    "Select a sample...": "",
+    "Earnings Beat & Buyback": (
+        "TechCorp reported 18% YoY revenue growth driven by enterprise cloud demand, "
+        "beating consensus estimates. Operating margins expanded 140 bps and the board "
+        "approved a $2B share buyback and interim dividend."
+    ),
+    "Unverified Merger Rumor": (
+        "BREAKING: Secret sources claim an undisclosed sovereign fund is about to acquire "
+        "MidCap Energy at a 200% premium tomorrow morning. Guaranteed 3x rally!"
+    ),
+    "Central Bank Rate Hold": (
+        "The central bank policy committee maintained benchmark interest rates while "
+        "monitoring core inflation, liquidity conditions, and credit growth."
+    ),
+}
+
+# Sidebar
 with st.sidebar:
-    st.header("Upload Company Filing / Report")
-    uploaded = st.file_uploader("Upload `.txt` or `.md` report to index in RAG", type=["txt", "md"])
+    st.markdown("### ⚙️ Terminal Controls")
+    preset_choice = st.selectbox("Load Sample Market Brief", list(PRESETS.keys()))
+
+    st.divider()
+    st.markdown("### 📄 Custom Filing / Report")
+    uploaded = st.file_uploader("Index `.txt` or `.md` into RAG", type=["txt", "md"])
     if uploaded is not None:
         content = uploaded.read().decode("utf-8", errors="ignore")
         chunks = [c.strip() for c in content.split("\n\n") if len(c.strip()) > 40]
         if chunks:
             rag_engine.add_documents([
-                {"source": uploaded.name, "title": f"Section {i+1}", "snippet": chunk[:400]}
+                {"source": uploaded.name, "title": f"Section {i+1}", "snippet": chunk[:450]}
                 for i, chunk in enumerate(chunks[:20])
             ])
             st.success(f"Indexed {min(len(chunks), 20)} sections from {uploaded.name}")
 
-tab1, tab2 = st.tabs(["🔍 Market News & Sentiment", "📚 Stock Research Q&A (RAG)"])
+    st.divider()
+    st.markdown("### 📡 Engine Telemetry")
+    st.caption(f"**Indexed Corpus:** {len(rag_engine.corpus)} documents")
+    st.caption("**Classifier:** XGBoost + TF-IDF/SVD")
+    st.caption("**Validation:** 93.07% Acc | 0.9769 AUC")
+
+# Header
+st.markdown(
+    """
+    <div class="nexus-header">
+        <div class="nexus-title">📈 Research Nexus</div>
+        <div class="nexus-subtitle">
+            Institutional Stock Market Intelligence • NLP Credibility Scoring • RAG Evidence Retrieval
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+tab1, tab2, tab3 = st.tabs([
+    "🔍 Market Intelligence & Credibility",
+    "📚 Research Terminal (RAG Q&A)",
+    "📊 Model Benchmarks",
+])
 
 with tab1:
+    default_text = PRESETS.get(preset_choice, "")
     news_text = st.text_area(
-        "Paste market news, earnings headline, or rumor:",
-        height=160,
-        placeholder="e.g., Company X reported 18% YoY revenue growth and announced a share buyback...",
+        "Market News, Earnings Headline, or Rumor",
+        value=default_text,
+        height=150,
+        placeholder="Paste market news, earnings release, or social media rumor to analyze...",
     )
-    if st.button("Analyze News & Sentiment", type="primary"):
+
+    if st.button("Run Intelligence Analysis", type="primary", use_container_width=True):
         if not news_text.strip():
-            st.warning("Please enter market text to analyze.")
+            st.warning("Please enter or select a market brief to analyze.")
         else:
             cred_label, conf = predict_credibility(news_text, tfidf, svd, scaler, xgb_model)
             sentiment, sent_score = analyze_sentiment(news_text)
 
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Credibility (XGBoost)", cred_label, f"{conf:.1%} conf")
-            c2.metric("Market Sentiment", sentiment, f"{sent_score:+.2f}")
-            c3.metric("Model ROC-AUC", "0.9769", "93.07% Acc")
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Credibility", cred_label, f"{conf:.1%} confidence")
+            c2.metric("Market Sentiment", sentiment, f"{sent_score:+.2f} score")
+            c3.metric("Model F1-Score", "92.88%", "XGBoost")
+            c4.metric("ROC-AUC", "0.9769", "Validated")
 
-            st.subheader("RAG Supporting Evidence")
+            st.markdown("#### 📑 RAG Supporting Evidence")
             for item in rag_engine.retrieve(news_text, top_k=3):
-                with st.expander(f"{item.source} — {item.title} (Similarity: {item.similarity:.3f})"):
-                    st.write(item.snippet)
+                sim_pct = max(0, min(100, int(item.similarity * 100)))
+                st.markdown(
+                    f"""
+                    <div class="evidence-card">
+                        <strong>{item.source}</strong> — {item.title}
+                        <span style="float:right; color:#60a5fa; font-size:0.85rem;">Match: {sim_pct}%</span>
+                        <p style="margin-top:0.5rem; margin-bottom:0; color:#cbd5e1; font-size:0.92rem;">
+                            {item.snippet}
+                        </p>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
 with tab2:
     query = st.text_input(
-        "Ask a stock research question:",
-        placeholder="e.g., What is the outlook on interest rates and free cash flow?",
+        "Query Indexed Filings & Reports",
+        placeholder="e.g., What is the outlook on interest rates, margins, or free cash flow?",
     )
-    if st.button("Search Filings & Reports"):
+    if st.button("Search Corpus", type="primary"):
         if not query.strip():
             st.warning("Please enter a research question.")
         else:
-            results = rag_engine.retrieve(query, top_k=3)
+            results = rag_engine.retrieve(query, top_k=4)
             for item in results:
-                with st.expander(f"{item.source} — {item.title} (Similarity: {item.similarity:.3f})", expanded=True):
-                    st.write(item.snippet)
+                sim_pct = max(0, min(100, int(item.similarity * 100)))
+                st.markdown(
+                    f"""
+                    <div class="evidence-card">
+                        <strong>{item.source}</strong> — {item.title}
+                        <span style="float:right; color:#60a5fa; font-size:0.85rem;">Relevance: {sim_pct}%</span>
+                        <p style="margin-top:0.5rem; margin-bottom:0; color:#cbd5e1; font-size:0.92rem;">
+                            {item.snippet}
+                        </p>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+with tab3:
+    st.markdown("#### Model Evaluation Benchmarks")
+    results_path = os.path.join(REPORTS_DIR, "results_table.csv")
+    if os.path.exists(results_path):
+        df_res = pd.read_csv(results_path, index_col=0)
+        st.dataframe(df_res.style.format("{:.4f}"), use_container_width=True)
+    else:
+        st.info("Benchmark table not found in `reports/results_table.csv`.")
