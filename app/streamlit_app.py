@@ -82,7 +82,7 @@ st.markdown(
 
 
 @st.cache_resource
-def load_artifacts(corpus_version: int = 2):
+def load_artifacts(corpus_version: int = 3):
     tfidf = joblib.load(os.path.join(MODELS_DIR, "tfidf.joblib"))
     scaler = joblib.load(os.path.join(MODELS_DIR, "scaler.joblib"))
     xgb = joblib.load(os.path.join(MODELS_DIR, "xgboost.joblib"))
